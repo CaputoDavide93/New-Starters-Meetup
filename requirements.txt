@@ -344,13 +344,13 @@ google-api-core==2.39.0 \
     --hash=sha256:40a5d1c892bc1798f3b75ab10c665b85717979088519c714ca5774ee81d1e3c5 \
     --hash=sha256:824ee414a10adefefae33fc5e2ba28dc6f0f7089d011c9cc98ea9178e61299e9
     # via google-api-python-client
-google-api-python-client==2.202.0 \
-    --hash=sha256:aaa90064c9bb642ff1d065b22ca8958a2cb6e345909cefe70d0e5452fc50e08b \
-    --hash=sha256:ae126c8e91f43c331e23dbd83bc4a8075699dd48089cebc7295f6ab2f5850fc5
+google-api-python-client==2.204.0 \
+    --hash=sha256:383e30162a18d39854ef119163b624cf31ae40473842ccc5baed2375c67abafd \
+    --hash=sha256:761695192bc44ae7709cfe81fe198ffb586183419357d44488a16d735cd3f3da
     # via -r requirements.in
-google-auth==2.63.1 \
-    --hash=sha256:3c977ca57114a302c2589f3a24be7ca1b6862d30da7619f4230a78809f58a0e9 \
-    --hash=sha256:f69f387dba9abe536fec87483a749485f2ef0c81bfa79f609d9873e57054a1a5
+google-auth==2.63.4 \
+    --hash=sha256:4433d2eeadee8c4bb5b5f5bdb3f22ee73ce6f8f27f9befd9519732c49a54cc1d \
+    --hash=sha256:9d8b9b1601b836645c6a98d64a04bfff435025753574f83d4bce9f228a8c0a62
     # via
     #   -r requirements.in
     #   google-api-core
@@ -442,13 +442,13 @@ requests==2.34.2 \
     #   azure-core
     #   google-api-core
     #   msal
-slack-bolt==1.30.0 \
-    --hash=sha256:81f5bc46e79516d23d5e2a31dded6304dd1b8b6b72c0083f2f31d5d801e262c4 \
-    --hash=sha256:af38258d41f801ad9c74503090e0f39accd66c49f667f7e55c97fcdb0e51b886
+slack-bolt==1.31.1 \
+    --hash=sha256:2949240d2bf17a6f4570d9d09146dc41244a0f895eb24d542ce21935d979fc47 \
+    --hash=sha256:7baea96815c356a0b0d0d2515e1b9a47ef581af2d5405601700ac68ccc4b0a3e
     # via -r requirements.in
-slack-sdk==3.48.0 \
-    --hash=sha256:1213726e5b8015eeded608fcb3665c4e9b48af7f7f383ecc1b90af886d6aaa03 \
-    --hash=sha256:e54389b4b9b221c9d57f1d98bc1e28f4918e4e0bc435cc5d430216cb1ab6ad7c
+slack-sdk==3.50.0 \
+    --hash=sha256:03c3e11729f323599e488b079d0e43c2791a38f30b6b4f40ecc77a63bc1a622b \
+    --hash=sha256:249ab3c206d86a78d0e26e40a292852a5088aaf9b74d6b090556366f406bc6e7
     # via
     #   -r requirements.in
     #   slack-bolt
