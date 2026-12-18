@@ -73,7 +73,8 @@ An IAM role lacks one of the actions listed in [Setup](setup.md#4-create-the-tab
 ## A timeout warning appears in the channel
 
 The worker warns at 14 minutes and stops at 14.5 minutes. Reduce the email list or
-the meetings per person, and submit the rest as a second request.
+the meetings per person, and submit the rest as a second request. The worker posts
+how many meetings it booked before stopping.
 
 ## Duplicate people in a DynamoDB table
 
