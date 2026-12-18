@@ -41,6 +41,13 @@ Check the UI Lambda log for `Failed to invoke worker Lambda`. The usual causes a
 wrong `WORKER_FUNCTION_NAME` or a UI role without `lambda:InvokeFunction` on the
 worker.
 
+## "Missing or empty keys in the config secret: ..."
+
+The worker checked the secret before starting and found these keys absent or empty
+for the intro type you chose. Add them (see [Setup, step 3](setup.md#3-store-the-configuration)).
+A buddy request needs `buddy_azure_group_id` and `buddy_dynamodb_table_name`; its Azure
+credentials fall back to the coffee ones.
+
 ## "No partner available for ..."
 
 The worker has no candidate left. Check that the Azure AD group for that intro type

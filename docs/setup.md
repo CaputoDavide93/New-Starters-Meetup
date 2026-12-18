@@ -31,8 +31,9 @@ make check
 ## 3. Store the configuration
 
 All application config is one JSON secret in AWS Secrets Manager. Both Lambdas
-read it once at cold start. `src/common/config.py` reads it from the `eu-west-1`
-region, so create the secret there or change that line.
+read it once at cold start. The region is taken from the `CONFIG_SECRET` ARN, so
+the secret can live in any region. If you set a plain secret name instead of an
+ARN, the Lambda's own region is used (`eu-west-1` when that is unset).
 
 | Key | Required | Description |
 |-----|:--------:|-------------|
@@ -96,7 +97,16 @@ aws lambda put-function-event-invoke-config \
 ```
 
 If you manage the function with Terraform, the equivalent is an
-`aws_lambda_function_event_invoke_config` with `maximum_retry_attempts = 0`.
+`aws_lambda_function_event_invoke_config` with `maximum_retry_attempts = 0`. This
+is a sketch that assumes your worker function is the resource
+`aws_lambda_function.worker`:
+
+```hcl
+resource "aws_lambda_function_event_invoke_config" "worker" {
+  function_name          = aws_lambda_function.worker.function_name
+  maximum_retry_attempts = 0
+}
+```
 
 Optional access control, set on the UI function: `ALLOWED_SLACK_USER_IDS` and
 `ALLOWED_SLACK_CHANNEL_IDS`, each a comma-separated list of Slack IDs. When a list
@@ -120,10 +130,34 @@ IAM permissions the code uses:
 3. Add the bot token scopes `commands` and `chat:write`, install the app, and copy the bot token into the config secret.
 4. Invite the bot to any channel where you will run the command.
 
-## 6. Run it
+## 6. Try it with a dry run, then run it
 
-In Slack, run `/newintro`, choose Coffee or Buddy, enter one test address on an
-allowed domain, pick a start date and set meetings per person to 1. The channel
-shows `Booking Coffee...`, a line per booked meeting and a final summary.
+A dry run does everything except the changes. The worker refreshes the partner
+list from Azure AD, reads the calendars, picks partners and slots, and posts a
+`Would book ...` line per meeting. It creates no calendar event, sends no invite,
+leaves the intro counts alone and deletes nobody. Check the output, then book for
+real.
+
+Start one without Slack by invoking the worker directly (use a channel ID the bot
+is in and addresses on an allowed domain):
+
+```bash
+aws lambda invoke --function-name intro-worker-lambda \
+  --invocation-type Event --cli-binary-format raw-in-base64-out \
+  --payload '{"mode":"coffee","channel":"C0XXXXXXXXX","emails":"jane.doe@example.com","start":"2026-01-05","count":1,"dry_run":true}' \
+  /dev/stdout
+```
+
+`mode` is `coffee` or `buddy`, `start` is `YYYY-MM-DD`, and the results appear in
+the channel. To make every run a dry run, set `DRY_RUN=1` on the worker function
+and remove it when you are ready; `/newintro` itself still says `Booking Coffee...`
+first, and the worker follows with a line that says it is a dry run.
+
+If the worker reports `Missing or empty keys in the config secret`, add the keys it
+names; see step 3.
+
+For a real booking, run `/newintro` in Slack, choose Coffee or Buddy, enter one test
+address on an allowed domain, pick a start date and set meetings per person to 1.
+The channel shows `Booking Coffee...`, a line per booked meeting and a final summary.
 
 If nothing happens, see [Troubleshooting](troubleshooting.md).

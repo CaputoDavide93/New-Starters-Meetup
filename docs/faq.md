@@ -60,7 +60,7 @@ Without one, there are no partners to pick.
 ## What happens to people who leave?
 
 On each request the worker syncs the group and deletes DynamoDB records of people who
-are no longer members.
+are no longer members. It refuses to delete more than 20% of a table in one sync, and a dry run deletes nobody.
 
 ## What does it cost to run?
 
@@ -69,7 +69,11 @@ usage or cost, so check AWS pricing for your volume.
 
 ## Does it work in regions other than eu-west-1?
 
-Unverified. The code reads the config secret from `eu-west-1`, and `scripts/cleanup_db.py` uses that region for DynamoDB. The Lambdas use their own region for DynamoDB. Change the hard-coded region in `src/common/config.py` to read the secret elsewhere.
+Unverified, but nothing in the code needs `eu-west-1`. The config secret's region is taken from the `CONFIG_SECRET` ARN, and the Lambdas use their own region for DynamoDB. `scripts/cleanup_db.py` uses `--region`, then `AWS_REGION`, then `eu-west-1`.
+
+## Can I try it without booking anything?
+
+Yes. Set `DRY_RUN=1` on the worker Lambda, or invoke it directly with `"dry_run": true` ([Setup, step 6](setup.md#6-try-it-with-a-dry-run-then-run-it)). It posts `Would book ...` lines and creates no events, sends no invites, changes no counts and deletes no users. It still needs working Azure AD, Google and Slack credentials, because it reads the group and the calendars.
 
 ## Is there a screenshot?
 

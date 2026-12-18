@@ -7,10 +7,11 @@ Key facts:
 - Booking rules: weekdays 11:00 to 15:00 in the Europe/Dublin time zone, 15-minute steps, 12:00 to 13:30 excluded, up to 7 days searched from the start date. Meetings for one person are at least two business days apart. These are constants in code, not settings.
 - Partner choice: random among the partners with the lowest intro count, stored in DynamoDB. Departed people are removed when the Azure AD group syncs.
 - Intro types: Coffee and Buddy, each with its own Azure AD group, DynamoDB table and event templates.
+- Dry run: DRY_RUN=1 on the worker Lambda, or "dry_run": true in a direct invoke, reports what would be booked and creates no events, sends no invites, changes no counts and deletes no users.
 - Safety: only addresses on the configured allowed_email_domains can be booked, checked in the modal and again in the worker. Logs carry hashed refs, not email addresses.
-- Configuration: one JSON secret in AWS Secrets Manager (CONFIG_SECRET); WORKER_FUNCTION_NAME names the worker Lambda. The secret is read from eu-west-1.
+- Configuration: one JSON secret in AWS Secrets Manager (CONFIG_SECRET); WORKER_FUNCTION_NAME names the worker Lambda. The secret is read from the region in the CONFIG_SECRET ARN.
 - Requirements: Python 3.13, an AWS account, a Slack app, an Azure AD app registration and a Google Workspace service account with domain-wide delegation.
-- Tested: the pytest suite (Slack, Google, Graph and Secrets Manager stubbed) on Python 3.13 on macOS and in CI on Ubuntu; ruff; diagram checks; scripts/build.sh builds the three ZIPs. Unverified: a live Slack workspace, a real Azure AD tenant, Google Calendar, deployment on AWS Lambda, regions other than eu-west-1.
+- Tested: the pytest suite (Slack, Google, Graph and Secrets Manager stubbed) on Python 3.13 on macOS and in CI on Ubuntu; ruff; diagram checks; scripts/build.sh builds the three ZIPs. Unverified: a live Slack workspace, a real Azure AD tenant, Google Calendar, deployment on AWS Lambda, regions other than eu-west-1. CI also runs the tests on Python 3.15.
 - Trade-off: you deploy and run the AWS, Slack, Azure AD and Google setup yourself, and the time window and time zone are changed in code.
 - No screenshots exist because the only interface is a Slack modal.
 
