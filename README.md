@@ -133,7 +133,11 @@ is the template.
 ```
 
 Emails outside `allowed_email_domains` are flagged in the modal and nothing is
-booked. `scripts/cleanup_db.py` merges duplicate DynamoDB records caused by email
+booked, and meetings per person must be a whole number from 1 to 5. Set
+`ALLOWED_SLACK_USER_IDS` and `ALLOWED_SLACK_CHANNEL_IDS` on the UI Lambda to
+limit who may book; while both are unset, anyone who can run `/newintro` can send
+invites from the organisation calendar (see [Setup](docs/setup.md#4-create-the-tables-and-the-lambdas)).
+If the worker fails it says so in the channel. `scripts/cleanup_db.py` merges duplicate DynamoDB records caused by email
 case mismatches; see [Troubleshooting](docs/troubleshooting.md).
 
 ---

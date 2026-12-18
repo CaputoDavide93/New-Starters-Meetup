@@ -60,6 +60,14 @@ SLACK = WebClient(token=slack_cfg["bot_token"])
 # Meeting cadence (business days, not calendar days)
 CADENCE_BUSINESS_DAYS = 2
 
+# Lambda allows 15 minutes (900 s): warn at 14 minutes, stop cleanly at 14.5
+WARN_AFTER_SECONDS = 840
+STOP_AFTER_SECONDS = 870
+
+
+def _elapsed(start_time: float) -> float:
+    return time.time() - start_time
+
 
 def add_business_days(start: datetime.date, business_days: int) -> datetime.date:
     """
@@ -158,20 +166,24 @@ def book_all_intros(
     MAX_PARTNER_ATTEMPTS = max(10, len(emails) * 2)
     global_used_partners: set[str] = set()
 
-    for new_email in emails:
-        # Check for timeout (Lambda has 15min max, warn at 14min)
-        elapsed = time.time() - start_time
-        if elapsed > 840 and not timeout_warning_sent:
+    timed_out = False
+
+    def _check_time() -> bool:
+        """True once the stop threshold is passed; warns once at the earlier threshold."""
+        nonlocal timeout_warning_sent
+        elapsed = _elapsed(start_time)
+        if elapsed > WARN_AFTER_SECONDS and not timeout_warning_sent:
             LOG.warning(f"Approaching Lambda timeout ({elapsed:.0f}s elapsed)")
             _safe_slack_post(
                 channel=channel,
                 text=":warning: Booking process taking longer than expected, may time out"
             )
             timeout_warning_sent = True
+        return elapsed > STOP_AFTER_SECONDS
 
-        if elapsed > 870:
-            LOG.error(f"Stopping early to avoid timeout ({elapsed:.0f}s)")
-            failures.append("Timeout: remaining emails not processed")
+    for new_email in emails:
+        if _check_time():
+            timed_out = True
             break
 
         LOG.info(f"Booking for: {email_ref(new_email)}")
@@ -182,7 +194,13 @@ def book_all_intros(
         LOG.debug("  Initialized used_partners set and booked_slots list")
 
         LOG.debug(f"  Starting loop: for meet_i in range({n_meet})")
+        skip_person = False  # team or new-starter calendar unreadable: nothing can be booked
         for meet_i in range(n_meet):
+            if skip_person:
+                break
+            if _check_time():
+                timed_out = True
+                break
             LOG.debug(f"  Meeting {meet_i + 1}/{n_meet} for {email_ref(new_email)}")
 
             # Calculate search start: either from last booked + CADENCE business days, or start_date
@@ -200,6 +218,9 @@ def book_all_intros(
 
             # Try multiple partners if first is busy
             for attempt in range(MAX_PARTNER_ATTEMPTS):
+                if _check_time():
+                    timed_out = True
+                    break
                 LOG.debug(f"    Partner attempt {attempt + 1}/{MAX_PARTNER_ATTEMPTS}")
                 candidate_partner = pick_one_intro_partner(
                     table_name,
@@ -217,6 +238,9 @@ def book_all_intros(
                 LOG.debug(f"    Searching for slot with {email_ref(candidate_partner)}...")
                 # Search for available slot
                 for day_offset in range(MAX_SEARCH_DAYS):
+                    if _check_time():
+                        timed_out = True
+                        break
                     candidate_day = min_search_date + datetime.timedelta(days=day_offset)
                     LOG.debug(f"      Day offset {day_offset}: {candidate_day.strftime('%Y-%m-%d %A')}")
 
@@ -236,6 +260,24 @@ def book_all_intros(
                     )
                     LOG.debug(f"        Slot result: {slot}")
 
+                    # The team calendar or the new starter's calendar errored: a free
+                    # slot cannot be trusted, so nothing can be booked for this person.
+                    blocking = [
+                        c for c in calendar_utils.last_errored_calendars
+                        if c in (google_calendar_id, new_email)
+                    ]
+                    if blocking:
+                        LOG.error("Calendar unreadable for the team or the new starter, skipping this person")
+                        _safe_slack_post(
+                            channel=channel,
+                            text=f":warning: Could not read the calendar for {new_email}"
+                                 " or the team calendar, so no meetings were booked for them"
+                        )
+                        failures.append(f"Calendar unreadable for {new_email}")
+                        slot = None
+                        skip_person = True
+                        break
+
                     # If partner's calendar returned notFound, skip this partner entirely.
                     # Read via the module: find_next_free_slot rebinds the list on each call,
                     # so a name imported with "from ... import" would always be the stale empty list.
@@ -251,12 +293,18 @@ def book_all_intros(
 
                 if slot and partner:
                     break
+                if timed_out or skip_person:
+                    break
 
                 # No slot found with this partner — exclude them from further attempts
                 if candidate_partner:
                     tried_partners.add(candidate_partner)
                     LOG.debug(f"    No slot with {email_ref(candidate_partner)}, added to tried set ({len(tried_partners)} tried)")
 
+            if timed_out:
+                break
+            if skip_person:
+                continue
             if not slot or not partner:
                 failures.append(f"No slot for {new_email}")
                 continue
@@ -326,7 +374,21 @@ def book_all_intros(
                     text=f":warning: Failed to book meeting: {e}"
                 )
 
+        if timed_out:
+            break
+
     # Final summary
+    if timed_out:
+        LOG.error(f"Stopped early to avoid the Lambda timeout ({_elapsed(start_time):.0f}s)")
+        _safe_slack_post(
+            channel=channel,
+            text=(
+                f":warning: Stopped early to stay inside the time limit: {len(successes)} booked, "
+                f"{len(failures)} failed. Some meetings were not attempted: "
+                "submit the remaining people as a new request."
+            ),
+        )
+        return
     _safe_slack_post(
         channel=channel,
         text=f":white_check_mark: Booking complete! {len(successes)} succeeded, {len(failures)} failed."
@@ -336,9 +398,11 @@ def book_all_intros(
 
 def lambda_handler(event, context):
     """Lambda entry point for worker."""
+    channel = None
     try:
         # Parse event payload
         payload = event if isinstance(event, dict) else json.loads(event.get("body", "{}"))
+        channel = payload.get("channel")
 
         # Re-check the allowlist here too: the worker can be invoked directly
         emails, rejected = parse_email_list(payload["emails"], allowed_email_domains)
@@ -364,4 +428,9 @@ def lambda_handler(event, context):
 
     except Exception as e:
         LOG.error(f"Worker Lambda failed: {e}", exc_info=True)
+        if channel:
+            _safe_slack_post(
+                channel=channel,
+                text=f":x: Booking failed and nothing further was booked: {e}",
+            )
         return {"statusCode": 500, "body": str(e)}

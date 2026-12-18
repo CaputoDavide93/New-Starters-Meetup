@@ -21,6 +21,33 @@ from intro_common.emails import parse_email_list
 WORKER_FN = os.environ["WORKER_FUNCTION_NAME"]
 TRIGGER_CH = slack_cfg["trigger_channel_id"]
 
+MAX_MEETINGS = 5
+
+
+def _id_set(name: str) -> set[str]:
+    """Comma-separated Slack IDs from an optional environment variable."""
+    return {v.strip().upper() for v in os.environ.get(name, "").split(",") if v.strip()}
+
+
+def _is_allowed(user_id: str | None, channel_id: str | None) -> bool:
+    """Optional access control. An unset or empty variable means no restriction."""
+    users = _id_set("ALLOWED_SLACK_USER_IDS")
+    channels = _id_set("ALLOWED_SLACK_CHANNEL_IDS")
+    if users and (user_id or "").upper() not in users:
+        return False
+    if channels and (channel_id or "").upper() not in channels:
+        return False
+    return True
+
+
+def _parse_count(raw: str | None) -> int | None:
+    """An integer from 1 to MAX_MEETINGS, or None."""
+    text = (raw or "").strip()
+    if not text.isdecimal() or not text.isascii():
+        return None
+    value = int(text)
+    return value if 1 <= value <= MAX_MEETINGS else None
+
 # ──── CLIENTS ────────────────────────────────────────────────────────────
 lambda_client = boto3.client("lambda")
 logging.basicConfig(level=logging.INFO)
@@ -87,7 +114,7 @@ INTRO_MODAL = {
             "element": {
                 "type": "plain_text_input",
                 "action_id": "meeting_count",
-                "placeholder": {"type": "plain_text", "text": "0"}
+                "placeholder": {"type": "plain_text", "text": "1 to 5"}
             }
         }
     ]
@@ -97,6 +124,10 @@ INTRO_MODAL = {
 @app.command("/newintro")
 def cmd_newintro(ack, body, client, logger):
     """Open the intro scheduling modal."""
+    if not _is_allowed(body.get("user_id"), body.get("channel_id")):
+        ack(response_type="ephemeral", text="You are not allowed to use this command here.")
+        logger.warning("Rejected /newintro: user or channel not in the allow-list")
+        return
     ack()
     client.views_open(
         trigger_id=body["trigger_id"],
@@ -110,7 +141,15 @@ def cmd_newintro(ack, body, client, logger):
 def handle_submit(ack, body, client, logger):
     """Handle modal submission and invoke worker Lambda."""
     vals = body["view"]["state"]["values"]
+    chan = body["view"]["private_metadata"] or TRIGGER_CH
+
+    if not _is_allowed(body.get("user", {}).get("id"), chan):
+        ack(response_action="errors", errors={"emails": "You are not allowed to book intros here."})
+        logger.warning("Rejected intro request: user or channel not in the allow-list")
+        return
+
     raw_emails = vals["emails"]["emails_input"]["value"]
+    errors: dict[str, str] = {}
 
     # Invites go out from your organisation's calendar: only allow addresses on the allowed domains
     valid_emails, rejected = parse_email_list(raw_emails, allowed_email_domains)
@@ -119,27 +158,25 @@ def handle_submit(ack, body, client, logger):
         msg = f"Only {domains} addresses are allowed."
         if rejected:
             msg += f" Not allowed: {', '.join(rejected[:5])}"
-        ack(response_action="errors", errors={"emails": msg[:150]})
+        errors["emails"] = msg[:150]
         logger.warning(f"Rejected intro request: {len(rejected)} disallowed email(s)")
+
+    count = _parse_count(vals["count"]["meeting_count"]["value"])
+    if count is None:
+        errors["count"] = f"Enter a whole number from 1 to {MAX_MEETINGS}."
+
+    if errors:
+        ack(response_action="errors", errors=errors)
         return
 
     ack(response_action="clear")
 
-    chan = body["view"]["private_metadata"] or TRIGGER_CH
     mode = vals["mode"]["mode_select"]["selected_option"]["value"]
     emails = ",".join(valid_emails)
     start = vals["start"]["date_picker"]["selected_date"]
-    count = vals["count"]["meeting_count"]["value"]
-
-    # Post status message
-    icon = ":coffee:" if mode == "coffee" else ":busts_in_silhouette:"
-    client.chat_postMessage(
-        channel=chan,
-        text=f"{icon} Booking {mode.capitalize()}…"
-    )
     logger.info(f"Submitted intro request: mode={mode}, emails={len(valid_emails)} count={count}")
 
-    # Invoke worker Lambda asynchronously
+    # Invoke the worker first, so a failed status post cannot stop the booking
     payload = {
         "mode": mode,
         "channel": chan,
@@ -147,6 +184,12 @@ def handle_submit(ack, body, client, logger):
         "start": start,
         "count": count,
     }
+
+    def _post(text: str) -> None:
+        try:
+            client.chat_postMessage(channel=chan, text=text)
+        except Exception as e:
+            logger.error(f"Failed to post to Slack: {e}")
 
     try:
         lambda_client.invoke(
@@ -157,10 +200,11 @@ def handle_submit(ack, body, client, logger):
         logger.info(f"Worker Lambda invoked: {WORKER_FN}")
     except Exception as e:
         logger.error(f"Failed to invoke worker Lambda: {e}")
-        client.chat_postMessage(
-            channel=chan,
-            text=f":warning: Failed to start booking: {e}"
-        )
+        _post(f":warning: Failed to start booking: {e}")
+        return
+
+    icon = ":coffee:" if mode == "coffee" else ":busts_in_silhouette:"
+    _post(f"{icon} Booking {mode.capitalize()}…")
 
 
 # ──── LAMBDA HANDLER ─────────────────────────────────────────────────────

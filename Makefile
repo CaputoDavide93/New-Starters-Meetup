@@ -3,10 +3,10 @@ PYTHON := .venv/bin/python
 
 .PHONY: venv test lint diagram check build social-preview
 
-venv: ## Python 3.13 environment with the locked layer dependencies, boto3, pytest and ruff
+venv: ## Python 3.13 environment with the locked layer dependencies, boto3, pytest and ruff (pinned to match CI)
 	python3.13 -m venv .venv
 	.venv/bin/pip install -q -r requirements.txt
-	.venv/bin/pip install -q boto3 pytest ruff
+	.venv/bin/pip install -q boto3 pytest ruff==0.17.8
 
 test: ## The pytest suite (Secrets Manager, Slack, Google and Graph are stubbed)
 	$(PYTHON) -m pytest -q tests
