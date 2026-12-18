@@ -1,6 +1,7 @@
 # Setup
 
-This walks through a first deployment. Steps 1 and 2 were run in this repository's
+This project is self-hosted: nothing is running for you, so you deploy your own
+copy. This walks through a first deployment. Steps 1 and 2 were run in this repository's
 checks; steps 3 to 6 need your own AWS, Slack, Azure AD and Google accounts and are
 unverified here. There are no screenshots because the product has no interface
 beyond a Slack modal.
@@ -84,13 +85,18 @@ it stops it posts a partial summary.
 
 Turn off asynchronous retries on the worker. By default Lambda retries a failed
 asynchronous invoke twice, and a retry after a timeout would book the same
-meetings again and send duplicate invites:
+meetings again, send duplicate invites and post the same Slack message twice.
+This repository holds no infrastructure code, so the setting is yours to apply.
+With the CLI:
 
 ```bash
 aws lambda put-function-event-invoke-config \
   --function-name intro-worker-lambda \
   --maximum-retry-attempts 0
 ```
+
+If you manage the function with Terraform, the equivalent is an
+`aws_lambda_function_event_invoke_config` with `maximum_retry_attempts = 0`.
 
 Optional access control, set on the UI function: `ALLOWED_SLACK_USER_IDS` and
 `ALLOWED_SLACK_CHANNEL_IDS`, each a comma-separated list of Slack IDs. When a list

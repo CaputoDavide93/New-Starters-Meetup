@@ -23,6 +23,11 @@ the bot books a 15-minute coffee chat or buddy intro for each one in Google
 Calendar. It is for the person who coordinates onboarding and is tired of
 doing the diary work.
 
+This is a self-hosted, reusable project: no instance of it runs anywhere for
+you to join. You deploy your own copy into your own AWS, Slack, Azure AD and
+Google Workspace accounts. Every account id, ARN, Slack id and address in the
+code, tests and docs is a placeholder.
+
 ### Why it exists
 
 Booking intros for a cohort by hand means opening three calendars per meeting,
@@ -56,6 +61,11 @@ Workspace service account with domain-wide delegation. See
 1. **Build the packages.** `./scripts/build.sh` writes the two function ZIPs and the dependency layer into `dist/`.
 2. **Deploy and configure.** Publish the layer, create the two Lambdas and the two DynamoDB tables, then store your settings in one Secrets Manager secret. [Setup guide](docs/setup.md).
 3. **Point Slack at it.** Set the `/newintro` command's request URL to the UI Lambda's URL, then run `/newintro` in a channel.
+
+Turn off asynchronous retries on the worker Lambda (`maximum-retry-attempts 0`,
+command in [Setup](docs/setup.md#4-create-the-tables-and-the-lambdas)): Lambda
+retries a failed asynchronous invoke twice by default, and a retried run can post
+the same Slack message and book the same meetings twice.
 
 Steps 2 and 3 need real AWS, Slack, Azure AD and Google accounts, so no check
 here covers them. See [Tested and unverified](#-tested-and-unverified).
