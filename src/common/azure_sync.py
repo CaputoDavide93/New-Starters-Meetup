@@ -19,6 +19,9 @@ LOG = logging.getLogger(__name__)
 # throttling/5xx, honouring Retry-After
 GRAPH_TIMEOUT = 30
 
+# Refuse to delete when more than this fraction of the stored users would go
+MAX_DEPARTED_FRACTION = 0.2
+
 
 def _graph_session() -> requests.Session:
     session = requests.Session()
@@ -97,6 +100,13 @@ def sync_azure_group(
         emails = [m["email"] for m in members_data]
         LOG.info(f"Synced {len(emails)} members from Azure AD group {group_id}")
         
+        # A failed or wrong Graph answer must never wipe the table
+        if not emails:
+            LOG.error(
+                f"Azure AD group {group_id} returned 0 members; leaving {dynamodb_table_name} untouched"
+            )
+            return 0
+
         # Update DynamoDB table
         dynamodb = boto3.resource("dynamodb")
         table = dynamodb.Table(dynamodb_table_name)
@@ -127,35 +137,34 @@ def sync_azure_group(
         # Clean up departed users - remove weight records for users no longer in Azure
         current_members_set = set(emails)
         
-        # Scan table for all user records (not the "members" record)
-        scan_response = table.scan(
-            FilterExpression="email <> :members",
-            ExpressionAttributeValues={":members": "members"}
-        )
-        
-        departed_count = 0
-        for item in scan_response.get("Items", []):
-            user_email = item.get("email", "").lower()
-            if user_email and user_email not in current_members_set:
-                # User no longer in Azure AD - delete their record
-                table.delete_item(Key={"email": item["email"]})
-                LOG.info(f"Removed departed user from DB: {email_ref(item['email'])}")
-                departed_count += 1
-        
-        # Handle pagination if table is large
-        while scan_response.get("LastEvaluatedKey"):
-            scan_response = table.scan(
-                FilterExpression="email <> :members",
-                ExpressionAttributeValues={":members": "members"},
-                ExclusiveStartKey=scan_response["LastEvaluatedKey"]
+        # Scan table for all user records (not the "members" record), with pagination
+        existing: list[str] = []
+        scan_kwargs = {
+            "FilterExpression": "email <> :members",
+            "ExpressionAttributeValues": {":members": "members"},
+        }
+        while True:
+            scan_response = table.scan(**scan_kwargs)
+            existing.extend(i["email"] for i in scan_response.get("Items", []) if i.get("email"))
+            if not scan_response.get("LastEvaluatedKey"):
+                break
+            scan_kwargs["ExclusiveStartKey"] = scan_response["LastEvaluatedKey"]
+
+        departed = [e for e in existing if e.lower() not in current_members_set]
+
+        if existing and len(departed) > MAX_DEPARTED_FRACTION * len(existing):
+            LOG.error(
+                f"Refusing to delete {len(departed)} of {len(existing)} records from "
+                f"{dynamodb_table_name}: more than {MAX_DEPARTED_FRACTION:.0%}. "
+                "Check the Azure AD group before retrying."
             )
-            for item in scan_response.get("Items", []):
-                user_email = item.get("email", "").lower()
-                if user_email and user_email not in current_members_set:
-                    table.delete_item(Key={"email": item["email"]})
-                    LOG.info(f"Removed departed user from DB: {email_ref(item['email'])}")
-                    departed_count += 1
-        
+            return 0
+
+        for user_email in departed:
+            table.delete_item(Key={"email": user_email})
+            LOG.info(f"Removed departed user from DB: {email_ref(user_email)}")
+
+        departed_count = len(departed)
         if departed_count > 0:
             LOG.info(f"Cleaned up {departed_count} departed users from {dynamodb_table_name}")
         

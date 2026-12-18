@@ -79,7 +79,25 @@ Settings for both functions: runtime Python 3.13, architecture arm64, the layer
 attached. Handlers are `ui_entry.lambda_handler` and `worker_entry.lambda_handler`.
 Set `CONFIG_SECRET` on both and `WORKER_FUNCTION_NAME` on the UI function. Give the
 worker the 15-minute maximum timeout; it posts a warning at 14 minutes and stops at
-14.5 minutes.
+14.5 minutes, checked before every email, meeting, partner and day it tries. When
+it stops it posts a partial summary.
+
+Turn off asynchronous retries on the worker. By default Lambda retries a failed
+asynchronous invoke twice, and a retry after a timeout would book the same
+meetings again and send duplicate invites:
+
+```bash
+aws lambda put-function-event-invoke-config \
+  --function-name intro-worker-lambda \
+  --maximum-retry-attempts 0
+```
+
+Optional access control, set on the UI function: `ALLOWED_SLACK_USER_IDS` and
+`ALLOWED_SLACK_CHANNEL_IDS`, each a comma-separated list of Slack IDs. When a list
+is set, only those users, or only those channels, may open the modal or submit it.
+When both are unset, anyone in the Slack workspace who can run `/newintro` can send
+invites from the organisation calendar to any address on `allowed_email_domains`,
+so set at least one of them unless the workspace is fully trusted.
 
 IAM permissions the code uses:
 

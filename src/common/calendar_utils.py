@@ -6,6 +6,7 @@ Handles calendar slot finding and event creation.
 
 import logging
 import datetime
+import uuid
 from typing import Any
 import pytz
 
@@ -71,9 +72,11 @@ def find_next_free_slot(
     Find next free slot across multiple calendars using FreeBusy API.
 
     Uses a single API call to check all calendars at once, avoiding rate limits.
-    If any attendee calendar (not the first/team calendar) returns a notFound
-    error, the errored calendar IDs are stored in the module-level
+    Any calendar that returns an error is recorded in the module-level
     ``last_errored_calendars`` list so callers can react (e.g. skip that partner).
+    An error on the first two calendars (the team calendar and the new starter)
+    makes the result unreliable, so no slot is returned for it. Errors on later
+    calendars (partners) are left to the caller, which skips that partner.
 
     Args:
         service: Google Calendar service
@@ -122,17 +125,25 @@ def find_next_free_slot(
 
         # Collect all busy periods across all calendars
         all_busy_periods = []
+        blocking_error = False
         for cal_id in calendar_ids:
             cal_info = freebusy_result.get("calendars", {}).get(cal_id, {})
             if cal_info.get("errors"):
                 LOG.warning(f"FreeBusy error for {email_ref(cal_id)}: {cal_info['errors']}")
                 last_errored_calendars.append(cal_id)
+                if cal_id in calendar_ids[:2]:
+                    blocking_error = True
                 continue
             for busy in cal_info.get("busy", []):
                 busy_start = datetime.datetime.fromisoformat(busy["start"].replace("Z", "+00:00"))
                 busy_end = datetime.datetime.fromisoformat(busy["end"].replace("Z", "+00:00"))
                 all_busy_periods.append((busy_start, busy_end))
         
+        if blocking_error:
+            # Never treat an unreadable team or new-starter calendar as free
+            LOG.error("FreeBusy error on the team or new-starter calendar, returning no slot")
+            return None
+
         # Add excluded slots (already booked in this session) as busy periods
         if excluded_slots:
             for slot_start in excluded_slots:
@@ -229,7 +240,7 @@ def create_event(
             "attendees": [{"email": attendee} for attendee in attendees],
             "conferenceData": {
                 "createRequest": {
-                    "requestId": f"{calendar_id}-{start_dt.timestamp()}",
+                    "requestId": f"{calendar_id}-{start_dt.timestamp()}-{uuid.uuid4().hex}",
                     "conferenceSolutionKey": {"type": "hangoutsMeet"},
                 }
             },
