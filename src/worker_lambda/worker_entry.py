@@ -65,6 +65,30 @@ WARN_AFTER_SECONDS = 840
 STOP_AFTER_SECONDS = 870
 
 
+def env_dry_run() -> bool:
+    """True when the DRY_RUN environment variable is 1, true, yes or on."""
+    return os.environ.get("DRY_RUN", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def missing_config(mode: str) -> list[str]:
+    """Names of the config secret keys this intro type needs that are empty or absent."""
+    coffee = mode == "coffee"
+    azure = azure_cfg if coffee else buddy_azure_cfg
+    prefix = "" if coffee else "buddy_"
+    needed = {
+        "slack_bot_token": slack_cfg["bot_token"],
+        "google_service_account_key": google_sa_key,
+        "google_delegated_user": google_delegated_user,
+        "google_calendar_id": google_calendar_id,
+        f"{prefix}azure_tenant_id": azure["tenant_id"],
+        f"{prefix}azure_client_id": azure["client_id"],
+        f"{prefix}azure_client_secret": azure["client_secret"],
+        f"{prefix}azure_group_id": azure["group_id"],
+        f"{prefix}dynamodb_table_name": dynamodb_table_name if coffee else buddy_dynamodb_table_name,
+    }
+    return [key for key, value in needed.items() if not value]
+
+
 def _elapsed(start_time: float) -> float:
     return time.time() - start_time
 
@@ -116,12 +140,22 @@ def book_all_intros(
     emails: list[str],
     start_date: datetime.date,
     n_meet: int,
+    dry_run: bool = False,
 ) -> None:
     """
     Schedule n_meet 15-minute meetings per email in emails,
     spaced by CADENCE days from start_date.
+
+    With dry_run the worker reads calendars, refreshes the partner list and picks
+    partners and slots, then reports what it would book. It creates no event,
+    changes no intro count and deletes no user.
     """
-    LOG.info(f"Starting booking: mode={mode}, emails={len(emails)}, meetings={n_meet}")
+    LOG.info(f"Starting booking: mode={mode}, emails={len(emails)}, meetings={n_meet}, dry_run={dry_run}")
+    if dry_run:
+        _safe_slack_post(
+            channel=channel,
+            text=":test_tube: Dry run: nothing will be booked, no invites are sent and no counts change.",
+        )
 
     successes: list[str] = []
     failures: list[str] = []
@@ -135,7 +169,8 @@ def book_all_intros(
             azure_cfg["client_id"],
             azure_cfg["client_secret"],
             azure_cfg["group_id"],
-            dynamodb_table_name
+            dynamodb_table_name,
+            dry_run=dry_run,
         )
         table_name = dynamodb_table_name
         title_tpl, desc_tpl = meeting_title_template, meeting_description_template
@@ -145,7 +180,8 @@ def book_all_intros(
             buddy_azure_cfg["client_id"],
             buddy_azure_cfg["client_secret"],
             buddy_azure_cfg["group_id"],
-            buddy_dynamodb_table_name
+            buddy_dynamodb_table_name,
+            dry_run=dry_run,
         )
         table_name = buddy_dynamodb_table_name
         title_tpl, desc_tpl = buddy_meeting_title_template, buddy_meeting_description_template
@@ -342,17 +378,18 @@ def book_all_intros(
                     LOG.warning(f"Unknown placeholder {e} in description template, using fallback")
                     description = f"{new_email} ↔ {partner}"
 
-                create_event(
-                    service=svc,
-                    calendar_id=google_calendar_id,
-                    summary=summary,
-                    description=description,
-                    start_dt=slot,
-                    duration=15,
-                    attendees=[new_email, partner],
-                )
+                if not dry_run:
+                    create_event(
+                        service=svc,
+                        calendar_id=google_calendar_id,
+                        summary=summary,
+                        description=description,
+                        start_dt=slot,
+                        duration=15,
+                        attendees=[new_email, partner],
+                    )
 
-                increment_user_weight(partner, table_name)
+                    increment_user_weight(partner, table_name)
                 used_partners.add(partner)
                 global_used_partners.add(partner)
                 booked_slots.append(slot)  # Track this slot to avoid double-booking
@@ -360,7 +397,8 @@ def book_all_intros(
 
                 _safe_slack_post(
                     channel=channel,
-                    text=f"✅ {new_email.split('@')[0].title()} ↔ {partner.split('@')[0].title()} — {slot:%d %b %H:%M}"
+                    text=f"{':test_tube: Would book' if dry_run else '✅'} "
+                         f"{new_email.split('@')[0].title()} ↔ {partner.split('@')[0].title()} — {slot:%d %b %H:%M}"
                 )
                 successes.append(f"{new_email} ↔ {partner}")
 
@@ -383,16 +421,21 @@ def book_all_intros(
         _safe_slack_post(
             channel=channel,
             text=(
-                f":warning: Stopped early to stay inside the time limit: {len(successes)} booked, "
+                f":warning: Stopped early to stay inside the time limit: {len(successes)} "
+                f"{'would be booked' if dry_run else 'booked'}, "
                 f"{len(failures)} failed. Some meetings were not attempted: "
                 "submit the remaining people as a new request."
             ),
         )
         return
-    _safe_slack_post(
-        channel=channel,
-        text=f":white_check_mark: Booking complete! {len(successes)} succeeded, {len(failures)} failed."
-    )
+    if dry_run:
+        summary_text = (
+            f":test_tube: Dry run complete: {len(successes)} would be booked, {len(failures)} would fail. "
+            "Nothing was booked."
+        )
+    else:
+        summary_text = f":white_check_mark: Booking complete! {len(successes)} succeeded, {len(failures)} failed."
+    _safe_slack_post(channel=channel, text=summary_text)
     LOG.info(f"Booking complete: {len(successes)} successes, {len(failures)} failures")
 
 
@@ -414,6 +457,13 @@ def lambda_handler(event, context):
         n_meet = int(payload["count"])
         mode = payload["mode"]
         channel = payload["channel"]
+        if mode not in ("coffee", "buddy"):
+            raise ValueError(f"Unknown intro type {mode!r}: expected 'coffee' or 'buddy'")
+        missing = missing_config(mode)
+        if missing:
+            raise ValueError(f"Missing or empty keys in the config secret: {', '.join(missing)}")
+        # An explicit true in the payload (a direct invoke), or DRY_RUN on the function
+        dry_run = payload.get("dry_run") is True or env_dry_run()
 
         # Execute booking
         book_all_intros(
@@ -422,6 +472,7 @@ def lambda_handler(event, context):
             emails=emails,
             start_date=start_date,
             n_meet=n_meet,
+            dry_run=dry_run,
         )
 
         return {"statusCode": 200, "body": "Success"}

@@ -12,15 +12,17 @@ Run with: python scripts/cleanup_db.py --table intro-weights --dry-run
 """
 
 import argparse
+import os
+
 import boto3
 from collections import defaultdict
 from decimal import Decimal
 
 
-def cleanup_table(table_name: str, dry_run: bool = True) -> None:
+def cleanup_table(table_name: str, dry_run: bool = True, region: str = "eu-west-1") -> None:
     """Clean up DynamoDB table by merging case-duplicate users."""
     
-    dynamodb = boto3.resource("dynamodb", region_name="eu-west-1")
+    dynamodb = boto3.resource("dynamodb", region_name=region)
     table = dynamodb.Table(table_name)
     
     print(f"\n{'='*60}")
@@ -127,14 +129,19 @@ def main():
     parser = argparse.ArgumentParser(description="Clean up DynamoDB tables after case-sensitivity fix")
     parser.add_argument("--table", required=True, help="DynamoDB table name (e.g., intro-weights)")
     parser.add_argument("--apply", action="store_true", help="Apply changes (default is dry-run)")
-    parser.add_argument("--dry-run", action="store_true", help="Show what would be changed without applying")
+    parser.add_argument("--dry-run", action="store_true", help="Show what would be changed without applying (the default)")
+    parser.add_argument(
+        "--region",
+        default=os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or "eu-west-1",
+        help="AWS region of the table (default: AWS_REGION, else eu-west-1)",
+    )
     
     args = parser.parse_args()
     
     # Default to dry-run unless --apply is specified
-    dry_run = not args.apply
+    dry_run = args.dry_run or not args.apply
     
-    cleanup_table(args.table, dry_run=dry_run)
+    cleanup_table(args.table, dry_run=dry_run, region=args.region)
 
 
 if __name__ == "__main__":

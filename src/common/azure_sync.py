@@ -41,6 +41,7 @@ def sync_azure_group(
     client_secret: str,
     group_id: str,
     dynamodb_table_name: str,
+    dry_run: bool = False,
 ) -> int:
     """
     Sync Azure AD group members to DynamoDB table.
@@ -51,9 +52,10 @@ def sync_azure_group(
         client_secret: Azure app client secret
         group_id: Azure group ID to sync
         dynamodb_table_name: DynamoDB table to update
-        
+        dry_run: Refresh the member list but delete nobody; log who would go
+
     Returns:
-        Number of departed users removed from DB
+        Number of departed users removed from DB (always 0 in a dry run)
     """
     try:
         # Authenticate with Azure AD
@@ -158,6 +160,10 @@ def sync_azure_group(
                 f"{dynamodb_table_name}: more than {MAX_DEPARTED_FRACTION:.0%}. "
                 "Check the Azure AD group before retrying."
             )
+            return 0
+
+        if dry_run:
+            LOG.info(f"Dry run: would remove {len(departed)} departed user(s) from {dynamodb_table_name}")
             return 0
 
         for user_email in departed:

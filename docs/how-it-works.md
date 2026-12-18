@@ -15,8 +15,8 @@ with an asynchronous invoke, so Slack is never kept waiting.
 2. On submit, the UI Lambda splits the list on commas, semicolons and whitespace, lower-cases and de-duplicates it, and checks each address against `allowed_email_domains` (exact domain match). Any address outside the list shows an error in the modal and nothing is booked.
 3. The UI Lambda posts `Booking Coffee...` (or Buddy) to the channel and invokes the worker with the type, channel, emails, start date and count.
 4. The worker checks the allowlist again, because the worker can be invoked directly.
-5. The worker syncs the Azure AD group for that intro type into DynamoDB, and deletes records for people no longer in the group.
-6. For each email and each meeting it picks a partner, searches for a slot, creates the event and adds one to the partner's count.
+5. The worker checks the config secret for empty keys, then syncs the Azure AD group for that intro type into DynamoDB, and deletes records for people no longer in the group (never more than 20% of the table in one sync).
+6. For each email and each meeting it picks a partner, searches for a slot, creates the event and adds one to the partner's count. In a dry run (`DRY_RUN=1` on the worker, or `"dry_run": true` in the payload) it stops short of the last two actions and, in step 5, of the deletions, and posts `Would book ...` instead.
 
 ## Choosing a partner
 
@@ -54,4 +54,4 @@ characters of a SHA-256 hash instead of email addresses.
 
 - Window, time zone, lunch break, cadence and meeting length are constants in code.
 - The worker stops itself near 14.5 minutes to stay inside the Lambda limit; addresses not reached are reported as failures.
-- The Secrets Manager region is fixed to `eu-west-1`.
+- The Secrets Manager region comes from the `CONFIG_SECRET` ARN.

@@ -33,7 +33,7 @@ Run `make check` before and after every change; it is what CI runs.
 
 ## Do not change (runtime identifiers)
 
-The `/newintro` command; config secret keys (`azure_tenant_id`, `buddy_azure_tenant_id`, `dynamodb_table_name`, `buddy_dynamodb_table_name` and the rest); env vars `CONFIG_SECRET`, `WORKER_FUNCTION_NAME`, `LOG_LEVEL`; the `intro_common` import name; DynamoDB table names `IntroUsers` and `BuddyUsers`.
+The `/newintro` command; config secret keys (`azure_tenant_id`, `buddy_azure_tenant_id`, `dynamodb_table_name`, `buddy_dynamodb_table_name` and the rest); env vars `CONFIG_SECRET`, `WORKER_FUNCTION_NAME`, `LOG_LEVEL`, `DRY_RUN`, `ALLOWED_SLACK_USER_IDS`, `ALLOWED_SLACK_CHANNEL_IDS`; the `intro_common` import name; DynamoDB table names `IntroUsers` and `BuddyUsers`.
 
 ## Notes
 

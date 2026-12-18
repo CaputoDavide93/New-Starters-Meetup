@@ -14,6 +14,21 @@ import boto3
 
 LOG = logging.getLogger(__name__)
 
+DEFAULT_REGION = "eu-west-1"
+
+
+def _secret_region(secret_id: str) -> str:
+    """Region of the secret: taken from its ARN, else the Lambda's own region, else eu-west-1.
+
+    Secrets Manager only accepts an ARN whose region matches the client's region,
+    so the ARN is the one source that cannot be wrong.
+    """
+    parts = secret_id.split(":")
+    if len(parts) > 3 and parts[0] == "arn" and parts[3]:
+        return parts[3]
+    return os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or DEFAULT_REGION
+
+
 def _load_secrets() -> dict[str, Any]:
     """Load configuration from AWS Secrets Manager."""
     secret_arn = os.environ.get("CONFIG_SECRET")
@@ -21,7 +36,7 @@ def _load_secrets() -> dict[str, Any]:
         raise ValueError("Missing CONFIG_SECRET environment variable")
     
     try:
-        client = boto3.client("secretsmanager", region_name="eu-west-1")
+        client = boto3.client("secretsmanager", region_name=_secret_region(secret_arn))
         response = client.get_secret_value(SecretId=secret_arn)
         
         if "SecretString" in response:
